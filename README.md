@@ -56,14 +56,25 @@
    pipx install pipenv && pipenv lock && pipenv install --deploy && pipenv shell
    ```
 
-3. Pick a flavour and run the script:  
+3. Pick a flavour (and optionally an accent) and run the script:  
 
    ```shell
-   ./build.py -t mocha
+   ./build.py -t mocha            # mauve accent (default)
+   ./build.py -t mocha -a blue
+   ./build.py -t mocha -a all     # one theme per accent
    ```
-  
-   This will place the theme in `~/.themes/`
+
+   Accents: rosewater, flamingo, pink, mauve, red, maroon, peach, yellow, green, teal, sky, sapphire, blue, lavender.
+   GNOME Shell takes its accent from the GNOME settings and CSS cannot override that, so each accent is its own theme.
+   This will place the theme in `~/.themes/catppuccin-<flavour>-<accent>`
 4. Select and apply the shell theme.
+5. Optional, GTK4/libadwaita apps: generate a `gtk.css` override (takes the same `-t` and `-a`):
+
+   ```shell
+   ./gtk4.py -t mocha -a mauve -o ./out
+   ```
+
+   This writes `./out/mocha-mauve/gtk.css`. It does not install anything; copy it to `~/.config/gtk-4.0/gtk.css` yourself.
 
 ## :gift_heart: Thanks to
 
