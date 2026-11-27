@@ -6,6 +6,13 @@ from pathlib import Path
 from diff_match_patch import diff_match_patch
 
 FLAVOUR = ""
+# GNOME Shell resolves -st-accent-color at runtime from the user's GNOME
+# accent setting, so it never gets a Catppuccin colour. We bake one in instead.
+ACCENTS = ("rosewater", "flamingo", "pink", "mauve", "red", "maroon", "peach",
+           "yellow", "green", "teal", "sky", "sapphire", "blue", "lavender")
+DEFAULT_ACCENT = "mauve"
+ACCENT = ""
+SELECTED_ACCENTS = ()
 
 BUILD_PATH = "./_build"
 THEMESRC_PATH = f"{BUILD_PATH}/themesrc"
@@ -22,18 +29,37 @@ def check_args():
   if sys.argv[1] != "-t":
     print("Invalid argument")
     exit(0)
-  if len(sys.argv) != 3:
+  if len(sys.argv) < 3:
     print("You need to specify a flavour")
     exit(0)
   if sys.argv[2] not in ("latte", "frappe", "macchiato", "mocha"):
     print("Theme must be one of: latte, frappe, macchiato, mocha.")
     exit(0)
-  global FLAVOUR, OUT_PATH, OUT_GNOME_PATH, CSS_PATH
+  accent = DEFAULT_ACCENT
+  if len(sys.argv) > 3:
+    if sys.argv[3] != "-a":
+      print("Invalid argument")
+      exit(0)
+    if len(sys.argv) != 5:
+      print("You need to specify an accent")
+      exit(0)
+    accent = sys.argv[4]
+    if accent != "all" and accent not in ACCENTS:
+      print(f"Accent must be one of: {', '.join(ACCENTS)}, all.")
+      exit(0)
+  global FLAVOUR, SELECTED_ACCENTS
   FLAVOUR = sys.argv[2]
-  OUT_PATH = f"{Path.home()}/.themes/catppuccin-{FLAVOUR}"
+  SELECTED_ACCENTS = ACCENTS if accent == "all" else (accent,)
+  print(f"Selected flavour: {FLAVOUR}")
+
+
+def set_target(accent: str):
+  global ACCENT, OUT_PATH, OUT_GNOME_PATH, CSS_PATH
+  ACCENT = accent
+  OUT_PATH = f"{Path.home()}/.themes/catppuccin-{FLAVOUR}-{ACCENT}"
   OUT_GNOME_PATH = f"{OUT_PATH}/gnome-shell"
   CSS_PATH = f"{OUT_GNOME_PATH}/gnome-shell.css"
-  print(f"Selected flavour: {FLAVOUR}")
+  print(f"Selected accent: {ACCENT}")
 
 
 def mk_patch(file: str):
@@ -44,7 +70,7 @@ def mk_patch(file: str):
       new = new.read()
       patches = dmp.patch_make(old, new)
       diff = dmp.patch_toText(patches)
-      with open("{file}.scss.patch", "w") as p:
+      with open(f"{file}.scss.patch", "w") as p:
         p.write(diff)
 
 
@@ -80,9 +106,21 @@ def apply_patch(file: str):
     patches = dmp.patch_fromText(p)
     with open(colors_path, "r") as cols:
       cols_t = cols.read()
-      cols_t, _ = dmp.patch_apply(patches, cols_t)
+      cols_t, applied = dmp.patch_apply(patches, cols_t)
+      if not all(applied):
+        print(f"Failed to apply {file}.scss.patch ({applied.count(False)} of {len(applied)} hunks); the gnome-shell submodule probably changed.")
+        exit(1)
     with open(colors_path, "w") as cols:
       cols.write(cols_t)
+
+
+def replace_accent():
+  print(f"Replacing GNOME accent color with {ACCENT}...")
+  for scss in Path(THEMESRC_PATH).rglob("*.scss"):
+    text = scss.read_text()
+    new = text.replace("-st-accent-fg-color", "$ctp-accent-fg").replace("-st-accent-color", "$ctp-accent")
+    if new != text:
+      scss.write_text(new)
 
 
 def edit_palette():
@@ -91,8 +129,13 @@ def edit_palette():
   palette_src = f"./palette.scss"
   shutil.copy(palette_src, palette_path)
   global FLAVOUR
+  # crust is too close to latte's light accents; base has higher contrast on all 14
+  ACCENT_FG = "base" if FLAVOUR == "latte" else "crust"
   with open(palette_path, "a") as file:
     file.write(f"""
+      $flavour-base: ${FLAVOUR}-base;
+      $ctp-accent: ${FLAVOUR}-{ACCENT};
+      $ctp-accent-fg: ${FLAVOUR}-{ACCENT_FG};
       $blue_1: ${FLAVOUR}-sky;
       $blue_2: ${FLAVOUR}-sapphire;
       $blue_3: ${FLAVOUR}-sapphire;
@@ -140,13 +183,14 @@ def edit_palette():
     """)
   apply_patch("default-colors")
   apply_patch("colors")
+  replace_accent()
   with open(f"{OUT_PATH}/index.theme", "w") as f:
     f.write(
       f"""
       [Desktop Entry]
       Type=X-GNOME-Metatheme
-      Name=Catppuccin GNOME - {FLAVOUR.capitalize()}
-      Comment=GNOME Catppuccin {FLAVOUR.capitalize()} Theme
+      Name=Catppuccin GNOME - {FLAVOUR.capitalize()} {ACCENT.capitalize()}
+      Comment=GNOME Catppuccin {FLAVOUR.capitalize()} {ACCENT.capitalize()} Theme
       Encoding=UTF-8
       """)
 
@@ -163,9 +207,11 @@ def build():
 
 def main():
   check_args()
-  mk_theme_dir()
-  edit_palette()
-  build()
+  for accent in SELECTED_ACCENTS:
+    set_target(accent)
+    mk_theme_dir()
+    edit_palette()
+    build()
   print("All done!")
 
 
