@@ -74,7 +74,7 @@
    ./gtk4.py -t mocha -a mauve -o ./out
    ```
 
-   This writes `./out/mocha-mauve/gtk.css`. It does not install anything; copy it to `~/.config/gtk-4.0/gtk.css` yourself.
+   This writes `./out/mocha-mauve/gtk.css` for GTK4/libadwaita and `./out/mocha-mauve/gtk3.css` for GTK3 with [adw-gtk3](https://github.com/lassekongo83/adw-gtk3). It does not install anything; copy them to `~/.config/gtk-4.0/gtk.css` and `~/.config/gtk-3.0/gtk.css` yourself.
 
 ## :gift_heart: Thanks to
 
