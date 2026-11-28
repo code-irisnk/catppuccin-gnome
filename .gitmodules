@@ -4,3 +4,9 @@
 [submodule "adw-gtk3"]
 	path = adw-gtk3
 	url = https://github.com/lassekongo83/adw-gtk3.git
+[submodule "KvLibadwaita"]
+	path = KvLibadwaita
+	url = https://github.com/GabePoel/KvLibadwaita.git
+[submodule "QAdwaitaDecorations"]
+	path = QAdwaitaDecorations
+	url = https://github.com/FedoraQt/QAdwaitaDecorations.git
