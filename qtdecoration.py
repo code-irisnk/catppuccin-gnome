@@ -88,7 +88,9 @@ def main() -> None:
   if not (SOURCE / "CMakeLists.txt").exists():
     parser.error("QAdwaitaDecorations submodule is empty; run: git submodule update --init")
 
-  work = args.output / args.flavour / "work"
+  # CMake runs inside the work directory, so a relative path would resolve against that.
+  output = args.output.resolve()
+  work = output / args.flavour / "work"
   # The submodule stays untouched; the patched copy is rebuilt from scratch every run.
   if work.exists():
     shutil.rmtree(work)
@@ -103,7 +105,7 @@ def main() -> None:
   versions = (5, 6) if args.qt == "both" else (int(args.qt),)
   try:
     for version in versions:
-      plugins = (args.output / args.flavour / f"qt{version}" / "plugins").resolve()
+      plugins = output / args.flavour / f"qt{version}" / "plugins"
       print(build_variant(work, plugins, version, args.jobs))
   finally:
     shutil.rmtree(work, ignore_errors=True)
