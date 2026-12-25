@@ -11,6 +11,39 @@ ACCENTS = (
   "rosewater", "flamingo", "pink", "mauve", "red", "maroon", "peach", "yellow",
   "green", "teal", "sky", "sapphire", "blue", "lavender",
 )
+# libadwaita's named colours, with the same hue mapping as edit_palette() in build.py.
+HUES = {
+  "blue": ("sky", "sapphire", "sapphire", "blue", "blue"),
+  "green": ("teal", "green", "green", "green", "green"),
+  "yellow": ("yellow", "yellow", "yellow", "yellow", "peach"),
+  "orange": ("peach",) * 5,
+  "red": ("red",) * 5,
+  "purple": ("mauve",) * 5,
+  "brown": ("maroon",) * 5,
+}
+# Apps read light_N and dark_N as absolute light and dark, so they differ per flavour type.
+NEUTRALS = {
+  True: {"light": ("text", "subtext1", "subtext0", "overlay2", "overlay1"),
+         "dark": ("surface2", "surface1", "surface0", "base", "crust")},
+  False: {"light": ("base", "mantle", "crust", "surface0", "surface1"),
+          "dark": ("overlay2", "subtext0", "subtext1", "text", "text")},
+}
+ACCENT_HUES = {
+  "blue": "blue", "teal": "teal", "green": "green", "yellow": "yellow", "orange": "peach",
+  "red": "red", "pink": "pink", "purple": "mauve", "slate": "overlay1",
+}
+# avatar.color1..14, ordered to follow the hues of the stock gradients.
+AVATARS = (
+  "blue", "sapphire", "teal", "green", "yellow", "rosewater", "peach",
+  "red", "pink", "mauve", "lavender", "flamingo", "maroon", "sky",
+)
+# adw-gtk3 storage-bar segments (GNOME Disks, Settings), which hardcode GNOME hues.
+STORAGE = {
+  "app": "mauve", "audio": "peach", "files": "sky", "photo": "green", "video": "red",
+  "swap": "maroon", "ext2": "teal", "ext3": "sapphire", "ext4": "green", "fat16": "yellow",
+  "fat32": "yellow", "btrfs": "blue", "xfs": "sky", "ntfs": "peach", "luks": "mauve",
+  "lvm": "pink", "none": "lavender", "unused": "flamingo",
+}
 PALETTE = Path(__file__).with_name("palette.scss")
 # _build is gitignored; build.py wipes it, so pass -o to keep output across builds.
 DEFAULT_OUTPUT = Path(__file__).with_name("_build") / "gtk4"
@@ -47,52 +80,301 @@ def standalone_color(color: str, background: str, dark: bool) -> str:
   raise ValueError(f"cannot find a readable color on {background}")
 
 
-# adw-gtk3 (GTK3) only reads the @define-color names, which the override sets. These rules
-# fix two spots where its defaults ignore them: destructive buttons draw the label in a
-# tint of their own background, and notebook tabs are flat with dark separators.
-GTK3_RULES = """\
-button.destructive-action,
-button.destructive-action:checked {
-  background-image: none;
-  background-color: @destructive_bg_color;
-  color: @destructive_fg_color;
-}
-button.destructive-action:hover,
-button.destructive-action:checked:hover {
-  background-color: shade(@destructive_bg_color, 1.08);
-}
-button.destructive-action:active {
-  background-color: shade(@destructive_bg_color, 0.92);
-}
-button.destructive-action > *,
-button.destructive-action label,
-button.destructive-action image {
-  color: @destructive_fg_color;
-}
-button.suggested-action > *,
-button.suggested-action label,
-button.suggested-action image {
-  color: @accent_fg_color;
-}
+def mix(first: str, second: str, amount: float) -> str:
+  return "#" + bytes(
+    round(a * amount + b * (1 - amount)) for a, b in zip(rgb(first), rgb(second))
+  ).hex()
 
-notebook > header {
+
+def foreground(palette: dict[str, str], background: str) -> str:
+  best = max((palette[name] for name in ("base", "crust", "text")),
+             key=lambda color: contrast(color, background))
+  if contrast(best, background) >= 4.5:
+    return best
+  return max(("#000000", "#ffffff"), key=lambda color: contrast(color, background))
+
+
+def named_colors(palette: dict[str, str], dark: bool) -> dict[str, str]:
+  return {f"{family}_{index}": palette[swatch]
+          for family, swatches in {**HUES, **NEUTRALS[dark]}.items()
+          for index, swatch in enumerate(swatches, 1)}
+
+
+def avatar_rules(palette: dict[str, str]) -> str:
+  rules = []
+  for index, swatch in enumerate(AVATARS, 1):
+    color = palette[swatch]
+    text = foreground(palette, color)
+    # Shade only away from the initials, so both ends of the gradient stay readable.
+    away = "#ffffff" if luminance(text) < luminance(color) else "#000000"
+    rules.append(f"avatar.color{index}:not(.image) {{\n"
+                 f"  background-image: linear-gradient({mix(away, color, 0.2)}, {color});\n"
+                 f"  color: {text};\n}}\n")
+  return "".join(rules)
+
+
+def tooltip_rules(palette: dict[str, str], selector: str) -> str:
+  return (f"{selector} {{\n  color: {palette['text']};\n  text-shadow: none;\n}}\n"
+          f"tooltip.background {{\n  background-color: {palette['crust']};\n"
+          f"  border: 1px solid {palette['surface1']};\n}}\n")
+
+
+def action_rules(role: str, palette: dict[str, str], colors: dict[str, str]) -> str:
+  # Hover and press shade away from the label, so light and dark labels both stay readable.
+  darker_label = (luminance(colors[f"{role}_fg_color"]) < luminance(colors[f"{role}_bg_color"]))
+  hover, active = ("1.08", "0.92") if darker_label else ("0.92", "0.88")
+  # The accent button keeps the theme's flat and disabled looks.
+  button = "button.destructive-action" if role == "destructive" else (
+    "button.suggested-action:not(.flat):not(:disabled)")
+  return f"""\
+{button},
+{button}:checked {{
+  background-image: none;
+  background-color: @{role}_bg_color;
+  color: @{role}_fg_color;
+}}
+{button}:hover,
+{button}:checked:hover {{
+  background-color: shade(@{role}_bg_color, {hover});
+}}
+{button}:active {{
+  background-color: shade(@{role}_bg_color, {active});
+}}
+{button} > *,
+{button} label,
+{button} image {{
+  color: @{role}_fg_color;
+}}
+"""
+
+
+def gtk3_switch_rules(knob: str) -> str:
+  # adw-gtk3 paints hovered knobs, and knobs in unfocused headerbars, white at higher specificity.
+  states = (("", knob), (":checked", "@accent_fg_color"),
+            (":disabled", f"mix({knob}, @window_bg_color, 0.5)"),
+            (":checked:disabled", "mix(@accent_fg_color, @accent_bg_color, 0.8)"))
+  rules = []
+  for state, color in states:
+    selectors = [f"switch{state} slider", f"headerbar switch:backdrop{state} slider",
+                 f".titlebar switch:backdrop{state} slider"]
+    if not state:
+      selectors.append("switch:hover slider")
+    rules.append(",\n".join(selectors) + f" {{\n  background-color: {color};\n}}\n")
+  return "".join(rules)
+
+
+def gtk4_rules(palette: dict[str, str], colors: dict[str, str], dark: bool) -> str:
+  text = palette["text"]
+  knob = text if dark else palette["base"]
+  chip = palette["surface1"] if dark else palette["crust"]
+  toast = palette["surface0"] if dark else palette["crust"]
+  toast_colors = "".join(
+    f"  --{role}-color: {standalone_color(colors[f'{role}_bg_color'], toast, dark)};\n"
+    for role in ("accent", "destructive", "success", "warning", "error"))
+  # Selected sidebar rows use the accent with inverted text, like an active quick-settings
+  # toggle in the shell theme. Hover and unselected rows keep the libadwaita look.
+  # The file chooser forces a grey accent on its file lists, so hand it the real one back.
+  # The banner paints 30% of --banner-color, so this is a 10% accent tint.
+  # Scales with marks on one side are left alone: plain GTK4 and GTK3 draw those knobs as images.
+  return f"""
+.navigation-sidebar > row:selected,
+.navigation-sidebar > row:selected:hover,
+.navigation-sidebar > row:selected:focus,
+.navigation-sidebar > row:selected:focus-visible {{
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}}
+
+filechooser columnview > listview,
+filechooser treeview.view > listview,
+filechooser gridview,
+filechooser placesview > stack > scrolledwindow list {{
+  --accent-bg-color: {colors["accent_bg_color"]};
+  --accent-color: {colors["accent_color"]};
+}}
+
+toast {{
+  background-color: {toast};
+  color: {text};
+{toast_colors}}}
+toast button {{
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}}
+toast button:hover {{
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+}}
+
+banner {{
+  --banner-color: {mix(colors["accent_bg_color"], palette["base"], 1 / 3)};
+}}
+
+view-switcher-sidebar .indicator:not(.needs-attention),
+indicatorbin.badge:not(.needs-attention) > indicator {{
+  background-color: {chip};
+}}
+view-switcher-sidebar .indicator:not(.needs-attention) > label,
+indicatorbin.badge:not(.needs-attention) > indicator > label {{
+  color: {text};
+}}
+
+switch > slider,
+switch:hover > slider,
+switch:active > slider {{
+  background-color: {knob};
+}}
+switch:checked > slider {{
+  background-color: var(--accent-fg-color);
+}}
+scale:not(.color):not(.marks-before):not(.marks-after) > trough > slider,
+scale.marks-before.marks-after > trough > slider {{
+  background-color: {knob};
+}}
+
+""" + tooltip_rules(palette, "tooltip.background") + avatar_rules(palette)
+
+
+# adw-gtk3 (GTK3) follows the @define-color names, which the override sets. These rules
+# cover the spots where it ignores them: destructive buttons draw the label in a tint of
+# their own background, notebook tabs are flat with dark separators, and knobs, avatars,
+# notifications, tooltips and the storage bar use literal colours.
+def gtk3_rules(palette: dict[str, str], colors: dict[str, str], dark: bool) -> str:
+  text = palette["text"]
+  knob = text if dark else palette["base"]
+  surface = palette["surface0"] if dark else palette["crust"]
+  storage = "".join(
+    f".storage-bar .{name} {{\n  background-color: {palette[swatch]};\n"
+    f"  border-bottom-color: shade({palette[swatch]}, 0.8);\n}}\n"
+    f".storage-bar .{name} image {{\n  color: {foreground(palette, palette[swatch])};\n}}\n"
+    for name, swatch in STORAGE.items())
+  temperature = ", ".join(palette[name] for name in ("sapphire", "surface1", "yellow"))
+  warmth = ", ".join(palette[name] for name in ("yellow", "peach"))
+  return (action_rules("destructive", palette, colors)
+          + action_rules("accent", palette, colors)
+          + gtk3_switch_rules(knob)
+          + f"""
+notebook > header {{
   background-color: transparent;
-}
-notebook > header > tabs > tab {
+}}
+notebook > header > tabs > tab {{
   margin: 4px 2px;
   border-radius: 9px;
   border-color: transparent;
   box-shadow: none;
-}
-notebook > header > tabs > tab:hover {
+}}
+notebook > header > tabs > tab:hover {{
   background-color: alpha(currentColor, 0.07);
   box-shadow: none;
-}
-notebook > header > tabs > tab:checked {
+}}
+notebook > header > tabs > tab:checked {{
   background-color: alpha(currentColor, 0.12);
   box-shadow: none;
-}
-"""
+}}
+
+scale:not(.color):not(.marks-before):not(.marks-after) slider,
+scale.marks-before.marks-after slider {{
+  background-color: {knob};
+}}
+scale:not(.color):not(.marks-before):not(.marks-after) slider:disabled,
+scale.marks-before.marks-after slider:disabled {{
+  background-color: mix({knob}, @window_bg_color, 0.5);
+}}
+
+.app-notification,
+.app-notification.frame {{
+  background-color: {surface};
+  background-image: none;
+  color: {text};
+}}
+.app-notification button,
+.app-notification button:backdrop,
+.app-notification.frame button {{
+  background-color: alpha({text}, 0.08);
+  background-image: none;
+  color: {text};
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}}
+.app-notification button:hover,
+.app-notification button:active,
+.app-notification button:checked,
+.app-notification.frame button:hover,
+.app-notification.frame button:active,
+.app-notification.frame button:checked {{
+  background-color: alpha({text}, 0.12);
+  color: {text};
+}}
+.app-notification button.flat,
+.app-notification button.flat:backdrop,
+.app-notification.frame button.flat {{
+  background-color: transparent;
+}}
+.app-notification button.flat:hover,
+.app-notification button.flat:active,
+.app-notification.frame button.flat:hover,
+.app-notification.frame button.flat:active {{
+  background-color: alpha({text}, 0.12);
+}}
+.app-notification button:disabled,
+.app-notification.frame button:disabled {{
+  background-color: transparent;
+  background-image: none;
+  color: alpha({text}, 0.5);
+}}
+
+messagedialog.csd.background button,
+messagedialog.csd.background button:hover,
+messagedialog.csd.background button:active,
+messagedialog.csd.background button:checked {{
+  color: @dialog_fg_color;
+}}
+messagedialog.csd.background button:backdrop,
+messagedialog.csd.background button:disabled {{
+  color: alpha(@dialog_fg_color, 0.5);
+}}
+
+.view.content-view.check:checked:not(list),
+.view.content-view.check:checked:hover:not(list),
+.view.content-view.check:checked:active:not(list),
+.view.content-view.check:backdrop:checked:not(list),
+.content-view:not(list) check:checked,
+.content-view:not(list) check:checked:hover,
+.content-view:not(list) check:checked:active,
+.content-view:not(list) check:backdrop:checked {{
+  color: @accent_fg_color;
+}}
+
+.terminal,
+.terminal text,
+.terminal:backdrop,
+.terminal text:backdrop {{
+  background-color: @view_bg_color;
+  color: @view_fg_color;
+}}
+.terminal selection,
+.terminal text selection {{
+  color: @accent_fg_color;
+}}
+
+scale.temperature trough {{
+  background-image: linear-gradient(to right, {temperature});
+}}
+scale.temperature:dir(rtl) trough {{
+  background-image: linear-gradient(to left, {temperature});
+}}
+scale.warmth trough {{
+  background-image: linear-gradient(to right, {warmth});
+}}
+scale.warmth:dir(rtl) trough {{
+  background-image: linear-gradient(to left, {warmth});
+}}
+
+.storage-bar .disk-bar {{
+  background-color: {palette["surface1"]};
+}}
+.storage-bar .empty-block image {{
+  color: {text};
+}}
+""" + storage + tooltip_rules(palette, "tooltip.background,\ntooltip *") + avatar_rules(palette))
 
 
 def render_css(palette: dict[str, str], accent: str, dark: bool, gtk3: bool = False) -> str:
@@ -106,17 +388,16 @@ def render_css(palette: dict[str, str], accent: str, dark: bool, gtk3: bool = Fa
   for role, swatch in (("accent", accent), ("destructive", "red"), ("success", "green"),
                        ("warning", "yellow"), ("error", "red")):
     background = palette[swatch]
-    foreground = max((base, crust, text), key=lambda color: contrast(color, background))
-    if contrast(foreground, background) < 4.5:
-      foreground = max(("#000000", "#ffffff"), key=lambda color: contrast(color, background))
     colors[f"{role}_bg_color"] = background
-    colors[f"{role}_fg_color"] = foreground
+    colors[f"{role}_fg_color"] = foreground(palette, background)
     colors[f"{role}_color"] = standalone_color(background, raised, dark)
 
   for role, background in (("window", base), ("view", view), ("headerbar", mantle),
                            ("sidebar", mantle), ("secondary_sidebar", base),
                            ("card", mantle), ("dialog", raised), ("popover", raised),
-                           ("thumbnail", raised), ("overview", base), ("active_toggle", raised)):
+                           ("thumbnail", raised), ("overview", base),
+                           # surface0 vanishes into the toggle group's own tint
+                           ("active_toggle", palette["surface1"] if dark else base)):
     colors[f"{role}_bg_color"] = background
     colors[f"{role}_fg_color"] = text
 
@@ -138,24 +419,16 @@ def render_css(palette: dict[str, str], accent: str, dark: bool, gtk3: bool = Fa
   })
 
   # Older libadwaita styles and apps still refer to the GTK named colors.
-  named = [f"@define-color {name} {value};" for name, value in colors.items()
+  hues = named_colors(palette, dark)
+  named = [f"@define-color {name} {value};" for name, value in (hues | colors).items()
            if not name.startswith(("overview_", "active_toggle_"))]
-  variables = [f"  --{name.replace('_', '-')}: {value};" for name, value in colors.items()]
   if gtk3:
-    return "\n".join([*named, "", GTK3_RULES])
+    return "\n".join([*named, "", gtk3_rules(palette, colors, dark)])
 
-  # Selected sidebar rows use the accent with inverted text, like an active quick-settings
-  # toggle in the shell theme. Hover and unselected rows keep the libadwaita look.
-  sidebar = """
-.navigation-sidebar > row:selected,
-.navigation-sidebar > row:selected:hover,
-.navigation-sidebar > row:selected:focus,
-.navigation-sidebar > row:selected:focus-visible {
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
-}
-"""
-  return "\n".join([*named, "", ":root {", *variables, "}", sidebar])
+  accents = {f"accent_{name}": palette[swatch] for name, swatch in ACCENT_HUES.items()}
+  variables = [f"  --{name.replace('_', '-')}: {value};"
+               for name, value in (hues | accents | colors).items()]
+  return "\n".join([*named, "", ":root {", *variables, "}", gtk4_rules(palette, colors, dark)])
 
 
 def main() -> None:
