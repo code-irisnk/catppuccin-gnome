@@ -68,13 +68,53 @@
    GNOME Shell takes its accent from the GNOME settings and CSS cannot override that, so each accent is its own theme.
    This will place the theme in `~/.themes/catppuccin-<flavour>-<accent>`
 4. Select and apply the shell theme.
-5. Optional, GTK4/libadwaita apps: generate a `gtk.css` override (takes the same `-t` and `-a`):
+5. GTK4/libadwaita and GTK3 apps: generate the `gtk.css` overrides (takes the same `-t` and `-a`):
 
    ```shell
    ./gtk4.py -t mocha -a mauve -o ./out
    ```
 
-   This writes `./out/mocha-mauve/gtk.css` for GTK4/libadwaita and `./out/mocha-mauve/gtk3.css` for GTK3 with [adw-gtk3](https://github.com/lassekongo83/adw-gtk3). It does not install anything; copy them to `~/.config/gtk-4.0/gtk.css` and `~/.config/gtk-3.0/gtk.css` yourself.
+   Copy `./out/mocha-mauve/gtk.css` to `~/.config/gtk-4.0/gtk.css` and `./out/mocha-mauve/gtk3.css` to `~/.config/gtk-3.0/gtk.css`; the script does not do it for you.
+   GTK3 apps, and GTK4 apps that do not use libadwaita, also need [adw-gtk3](https://github.com/lassekongo83/adw-gtk3) installed and selected (`adw-gtk3` for latte):
+
+   ```shell
+   gsettings set org.gnome.desktop.interface gtk-theme adw-gtk3-dark
+   ```
+
+6. Qt apps: install [Kvantum](https://github.com/tsujan/Kvantum) (its Qt5 build too for Qt5 apps), then generate the theme:
+
+   ```shell
+   ./kvantum.py -t mocha -a mauve -o ./out
+   mkdir -p ~/.config/Kvantum && cp -r ./out/KvCatppuccin-mocha-mauve ~/.config/Kvantum/
+   ```
+
+   In `~/.config/Kvantum/kvantum.kvconfig`, set:
+
+   ```ini
+   [General]
+   theme=KvCatppuccin-mocha-mauve
+   ```
+
+   The output folder also has a `.colors` file for KDE apps; copy it to `~/.local/share/color-schemes/` and pick it in the app's colour scheme menu.
+
+7. Qt titlebars on Wayland: build the decoration plugin (takes `-t` only). This needs CMake, Ninja, a C++ compiler and the Qt Base, SVG and Wayland development files. Use `--qt 6` if you have no Qt5:
+
+   ```shell
+   ./qtdecoration.py -t mocha --qt both -o ./out
+   mkdir -p ~/.local/lib/qt6 ~/.local/lib/qt5
+   cp -r out/mocha/qt6/plugins ~/.local/lib/qt6/
+   cp -r out/mocha/qt5/plugins ~/.local/lib/qt5/
+   ```
+
+   The plugin uses private Qt APIs, so run this again after every Qt minor upgrade.
+
+8. Turn both Qt themes on in `~/.config/environment.d/qt.conf`, then log out and back in:
+
+   ```ini
+   QT_STYLE_OVERRIDE=kvantum
+   QT_WAYLAND_DECORATION=qadwaitadecorations
+   QT_PLUGIN_PATH=${HOME}/.local/lib/qt6/plugins:${HOME}/.local/lib/qt5/plugins
+   ```
 
 ## :gift_heart: Thanks to
 
