@@ -62,6 +62,10 @@ def set_target(accent: str):
   print(f"Selected accent: {ACCENT}")
 
 
+def is_light():
+  return FLAVOUR == "latte"
+
+
 def mk_patch(file: str):
   dmp = diff_match_patch()
   with open(f"./gnome-shell/data/theme/gnome-shell-sass/_{file}.scss", "r") as old:
@@ -114,6 +118,146 @@ def apply_patch(file: str):
       cols.write(cols_t)
 
 
+def replace(file: str, old: str, new: str, count: int = 1):
+  path = Path(f"{THEMESRC_PATH}/gnome-shell-sass/{file}.scss")
+  text = path.read_text()
+  found = text.count(old)
+  if found != count:
+    print(f"Failed to replace in {file}.scss: expected {count} of {old!r}, found {found}; the gnome-shell submodule probably changed.")
+    exit(1)
+  path.write_text(text.replace(old, new))
+
+
+def apply_replacements():
+  print("Applying Catppuccin colour fixes...")
+  replace_colors()
+  replace_runtime_shades()
+  replace_widgets()
+  replace_keyboard()
+  replace_lock()
+
+
+def replace_colors():
+  default = "_default-colors"
+  replace(default, "$_base_color_dark: $flavour-base;", "$_base_color_dark: $ctp-neutral-dark;")
+  replace(default, "$_base_color_light: $latte-base;", "$_base_color_light: $ctp-neutral-light;")
+  # text on filled red/green/yellow follows the accent foreground rule
+  for name in ("destructive", "success", "error"):
+    replace(default, f"${name}_fg_color: $light_1;", f"${name}_fg_color: $ctp-accent-fg;")
+  replace(default, "$warning_fg_color: transparentize($dark_5, .2);", "$warning_fg_color: $ctp-accent-fg;")
+  replace(default, "$warning_bg_color: if($variant == 'light', $yellow_5, $yellow_5);", "$warning_bg_color: $ctp-warning;")
+
+  colors = "_colors"
+  replace(colors, "$osd_fg_color: $light_1;", "$osd_fg_color: $flavour-text;")
+  replace(colors, "$osd_bg_color: lighten($_base_color_dark, 5%);", "$osd_bg_color: $ctp-osd-bg;")
+  replace(colors, "$system_base_color: $_base_color_dark;", "$system_base_color: $flavour-base;")
+  replace(colors, "$system_fg_color: $_base_color_light;", "$system_fg_color: $flavour-text;")
+  replace(colors, "$system_bg_color: lighten($system_base_color, 5%);", "$system_bg_color: $ctp-system-bg;")
+
+  # state text is already at the palette's extreme; shading it only loses contrast
+  for state, expr in (
+      ("checked", "darken($fg_color, 7%), lighten($fg_color, 7%)"),
+      ("hover", "darken($fg_color,9%), lighten($fg_color, 10%)"),
+      ("active", "darken($fg_color, 11%), lighten($fg_color, 12%)")):
+    replace(colors, f"${state}_fg_color: if($variant=='light', {expr});", f"${state}_fg_color: $fg_color;")
+
+
+def replace_runtime_shades():
+  # St computes st-lighten/st-darken at runtime, out of reach of the Sass
+  # overrides; on pastel accents and tinted text these calls end in pure white
+  accent = "-st-accent-color"
+  replace("_default-colors", f"st-darken({accent}, 10%), st-lighten({accent}, 20%)", f"darken({accent}, 10%), {accent}")
+  replace("_colors", f"st-darken({accent}, 20%), st-lighten({accent}, 30%)", f"darken({accent}, 20%), mix($flavour-text, {accent}, 70%)")
+  replace("widgets/_base", "st-lighten($link_color, 10%)", "mix($flavour-text, $link_color, 30%)")
+
+  glass = "widgets/_looking-glass"
+  replace(glass, f"$lg_link_color: st-lighten({accent}, 20%);", f"$lg_link_color: {accent};")
+  replace(glass, "st-lighten($lg_link_color, 10%)", "mix($flavour-text, $lg_link_color, 30%)")
+  replace(glass, "st-lighten($osd_fg_color, 20%)", "$osd_fg_color")
+
+  a11y = "widgets/_a11y"
+  for amount in ("30%", "40%"):
+    replace(a11y, f"st-lighten(st-transparentize({accent}, 0.7), {amount})", f"st-transparentize({accent}, 0.7)")
+  replace(a11y, f"st-lighten({accent}, 20%)", accent)
+
+  for file in ("widgets/_check-box", "widgets/_switches", glass):
+    replace(file, "st-lighten(-st-accent-fg-color, 5%)", "-st-accent-fg-color")
+  replace("widgets/_check-box", "st-darken(-st-accent-fg-color, 7%)", "-st-accent-fg-color")
+
+
+def replace_widgets():
+  # latte's "always dark" elements are light, so they must darken like the rest
+  replace("_drawing", "@if $always_dark {", "@if $always_dark and $variant != 'light' {", count=2)
+
+  replace("_common", "background-color: transparentize(black, 0.1);", "background-color: transparentize($ctp-tooltip-bg, 0.1);")
+
+  switches = "widgets/_switches"
+  for alpha in (".7", ".6", ".85", ".8"):
+    replace(switches, f"transparentize(if($variant == 'light', black, white), {alpha})", f"transparentize($flavour-text, {alpha})")
+  replace(switches, "background: if($variant == 'light', white, mix(white, $bg_color, 80%));",
+          "background: if($variant == 'light', $flavour-base, $flavour-text);")
+  replace(switches, "background: white;", "background: $ctp-accent-fg;")
+
+  for alpha in (".85", ".8", ".7"):
+    replace("widgets/_check-box", f"transparentize(if($variant == 'light', black, white), {alpha})", f"transparentize($flavour-text, {alpha})")
+
+  glass = "widgets/_looking-glass"
+  for alpha in (".7", ".6", ".85", ".8"):
+    replace(glass, f"transparentize(white, {alpha})", f"transparentize($flavour-text, {alpha})")
+
+  replace("widgets/_corner-ripple", "rgba(255,255,255,0.2)", "rgba($flavour-text, 0.2)", count=2)
+  grid = "widgets/_app-grid"
+  replace(grid, "rgba(255, 255, 255, 0.1)", "rgba($flavour-text, 0.1)")
+  replace(grid, "rgba(255, 255, 255, 0.05)", "rgba($flavour-text, 0.05)", count=2)
+
+  replace("widgets/_osd", "background-color: transparentize(#000, 0.2);", "background-color: transparentize($system_base_color, 0.2);")
+
+  panel = "widgets/_panel"
+  replace(panel, "if($variant == 'light', $orange_4, $orange_3)", "$ctp-privacy")
+  replace(panel, "$fg:$_base_color_light, $style: filled", "$fg:$ctp-accent-fg, $style: filled", count=4)
+
+
+def replace_keyboard():
+  keyboard = "widgets/_keyboard"
+  # upstream darkens the OSD text colour, which turns tinted text into navy keys
+  replace(keyboard, "$key_bg_color:  darken($osd_fg_color, 70%);", "$key_bg_color: $ctp-key-bg;")
+  replace(keyboard, "$default_key_bg_color: if($variant=='light', darken($key_bg_color, 11%), darken($key_bg_color, 10%));",
+          "$default_key_bg_color: $ctp-default-key-bg;")
+  replace(keyboard, """    &:latched {
+      background-color: -st-accent-color;""", """    &:latched {
+      color: -st-accent-fg-color;
+      background-color: -st-accent-color;""")
+  replace(keyboard, """    border-color: st-lighten(-st-accent-color, 5%);
+    background-color: -st-accent-color;""", """    border-color: st-lighten(-st-accent-color, 5%);
+    color: -st-accent-fg-color;
+    background-color: -st-accent-color;""")
+
+
+def replace_lock():
+  common = "_common"
+  # these sit on the lock/login background, not on the overview
+  text = Path(f"{THEMESRC_PATH}/gnome-shell-sass/{common}.scss").read_text()
+  for start, end in (("%lockscreen_button {", "@mixin login_dialog_item_button"),
+                     ("@mixin login_dialog_item_button", None)):
+    if text.count(start) != 1:
+      print(f"Failed to find {start!r} in {common}.scss; the gnome-shell submodule probably changed.")
+      exit(1)
+    old = text[text.index(start):text.index(end) if end else len(text)]
+    new = old.replace("$system_fg_color", "$ctp-lock-fg").replace("$system_base_color", "$ctp-lock-bg")
+    replace(common, old, new)
+    text = text.replace(old, new)
+
+  lock = "widgets/_login-lock"
+  replace(lock, "$_gdm_bg: $system_base_color;", "$_gdm_bg: $ctp-lock-bg;")
+  replace(lock, "$_gdm_fg: $system_fg_color;", "$_gdm_fg: $ctp-lock-fg;")
+  if is_light():
+    # the login dialog shares the dark lock background on latte
+    replace(lock, "@extend %system_entry;", "@extend %lockscreen_entry;")
+    replace(lock, "@extend %system_button;", "@extend %lockscreen_button;")
+    replace(lock, "@include login_dialog_item_button($style:card);", "@include login_dialog_item_button();")
+    replace(lock, "background-color: $system_bg_color;", "background-color: transparentize($_gdm_fg, .9);")
+
+
 def replace_accent():
   print(f"Replacing GNOME accent color with {ACCENT}...")
   for scss in Path(THEMESRC_PATH).rglob("*.scss"):
@@ -121,6 +265,79 @@ def replace_accent():
     new = text.replace("-st-accent-fg-color", "$ctp-accent-fg").replace("-st-accent-color", "$ctp-accent")
     if new != text:
       scss.write_text(new)
+
+
+def scale_vars():
+  if is_light():
+    light = ("base", "mantle", "crust", "surface0", "surface1")
+    dark = ("overlay1", "overlay2", "subtext0", "subtext1", "text")
+  else:
+    light = ("text", "subtext1", "subtext0", "overlay2", "overlay1")
+    dark = ("surface2", "surface1", "surface0", "base", "crust")
+  return "\n".join(f"      ${scale}_{i}: ${FLAVOUR}-{name};"
+                   for scale, names in (("light", light), ("dark", dark))
+                   for i, name in enumerate(names, 1))
+
+
+def role_vars():
+  f = f"${FLAVOUR}"
+  if is_light():
+    roles = {
+      # upstream "dark"/"light" neutrals: in the light variant these are fg and bg
+      "neutral-dark": f"{f}-text",
+      "neutral-light": f"{f}-mantle",
+      "osd-bg": f"{f}-mantle",
+      "system-bg": f"{f}-mantle",
+      # the lock screen sits on a dimmed wallpaper, so it stays light-on-dark
+      "lock-fg": f"{f}-base",
+      "lock-bg": f"{f}-text",
+      "tooltip-bg": f"{f}-text",
+      "key-bg": f"{f}-base",
+      "default-key-bg": f"{f}-surface0",
+      # yellow and peach are unreadable on latte surfaces without darkening
+      "warning": f"mix({f}-yellow, {f}-text, 40%)",
+      "privacy": f"mix({f}-peach, {f}-text, 50%)",
+    }
+  else:
+    roles = {
+      "neutral-dark": f"{f}-base",
+      "neutral-light": f"{f}-text",
+      "osd-bg": f"mix({f}-text, {f}-base, 6%)",
+      "system-bg": f"mix({f}-text, {f}-base, 6%)",
+      "lock-fg": f"{f}-text",
+      "lock-bg": f"{f}-base",
+      "tooltip-bg": f"{f}-crust",
+      "key-bg": f"{f}-surface1",
+      "default-key-bg": f"{f}-surface0",
+      "warning": f"{f}-peach",
+      "privacy": f"{f}-peach",
+    }
+  return "\n".join(f"      $ctp-{name}: {value};" for name, value in roles.items())
+
+
+def shade_functions():
+  # HSL lighten/darken run into pure white or black, which are not Catppuccin
+  # colours. Reach the same lightness by mixing with the flavour's extremes.
+  lightest = f"${FLAVOUR}-{'base' if is_light() else 'text'}"
+  darkest = f"${FLAVOUR}-{'text' if is_light() else 'crust'}"
+  return f"""
+      @function ctp-shade($color, $amount, $towards, $otherwise) {{
+        $gap: abs(lightness($towards) - lightness($color));
+        // already at that end: go the other way so the state stays visible
+        @if $gap < $amount {{
+          $towards: $otherwise;
+          $gap: abs(lightness($towards) - lightness($color));
+        }}
+        $weight: min(100%, percentage($amount / $gap));
+        @return rgba(mix($towards, rgba($color, 1), $weight), alpha($color));
+      }}
+      @function lighten($color, $amount) {{
+        @return ctp-shade($color, $amount, {lightest}, {darkest});
+      }}
+      @function darken($color, $amount) {{
+        @return ctp-shade($color, $amount, {darkest}, {lightest});
+      }}
+  """
 
 
 def edit_palette():
@@ -133,7 +350,11 @@ def edit_palette():
   ACCENT_FG = "base" if FLAVOUR == "latte" else "crust"
   with open(palette_path, "a") as file:
     file.write(f"""
+      {scale_vars()}
+      {role_vars()}
+      {shade_functions()}
       $flavour-base: ${FLAVOUR}-base;
+      $flavour-text: ${FLAVOUR}-text;
       $ctp-accent: ${FLAVOUR}-{ACCENT};
       $ctp-accent-fg: ${FLAVOUR}-{ACCENT_FG};
       $blue_1: ${FLAVOUR}-sky;
@@ -167,22 +388,14 @@ def edit_palette():
       $purple_4: ${FLAVOUR}-mauve;
       $purple_5: ${FLAVOUR}-mauve;
       $brown_1: ${FLAVOUR}-maroon;
+      $brown_2: ${FLAVOUR}-maroon;
       $brown_3: ${FLAVOUR}-maroon;
       $brown_4: ${FLAVOUR}-maroon;
       $brown_5: ${FLAVOUR}-maroon;
-      $light_1: ${FLAVOUR}-text;
-      $light_2: ${FLAVOUR}-subtext1;
-      $light_3: ${FLAVOUR}-subtext0;
-      $light_4: ${FLAVOUR}-overlay2;
-      $light_5: ${FLAVOUR}-overlay1;
-      $dark_1: ${FLAVOUR}-surface2;
-      $dark_2: ${FLAVOUR}-surface1;
-      $dark_3: ${FLAVOUR}-surface0;
-      $dark_4: ${FLAVOUR}-base;
-      $dark_5: ${FLAVOUR}-crust;
     """)
   apply_patch("default-colors")
   apply_patch("colors")
+  apply_replacements()
   replace_accent()
   with open(f"{OUT_PATH}/index.theme", "w") as f:
     f.write(
@@ -196,7 +409,8 @@ def edit_palette():
 
 
 def compile():
-  css = sass.compile(filename=f"{THEMESRC_PATH}/gnome-shell-dark.scss")
+  variant = "light" if is_light() else "dark"
+  css = sass.compile(filename=f"{THEMESRC_PATH}/gnome-shell-{variant}.scss")
   with open(CSS_PATH, "w") as output_css:
     output_css.write(css)
 
