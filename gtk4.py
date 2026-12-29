@@ -98,6 +98,16 @@ def foreground(palette: dict[str, str], background: str) -> str:
   return max(("#000000", "#ffffff"), key=lambda color: contrast(color, background))
 
 
+def qt_selection_rules(palette: dict[str, str], accent: str) -> str:
+  # On GNOME, Qt takes the highlight colours of lists, calendars and entries from these GTK3
+  # names, while Kvantum draws the rows. The tint must match kvantum.py's or the text is unreadable.
+  tint = mix(accent, palette["base"], 0.3)
+  fill = next((candidate for candidate in (mix(palette["base"], tint, step / 20) for step in range(21))
+               if contrast(palette["text"], candidate) >= 4.5), palette["base"])
+  return (f"@define-color theme_selected_bg_color {fill};\n"
+          f"@define-color theme_selected_fg_color {palette['text']};\n")
+
+
 def paint_filter(color: str) -> str:
   """CSS filter that repaints a single-colour image in color, whatever it was before."""
   target = [value / 255 for value in rgb(color)]
@@ -488,7 +498,8 @@ def render_css(palette: dict[str, str], accent: str, dark: bool, gtk3: bool = Fa
   named = [f"@define-color {name} {value};" for name, value in (hues | colors).items()
            if not name.startswith(("overview_", "active_toggle_"))]
   if gtk3:
-    return "\n".join([*named, "", gtk3_rules(palette, colors, dark)])
+    return "\n".join([*named, qt_selection_rules(palette, palette[accent]),
+                      gtk3_rules(palette, colors, dark)])
 
   accents = {f"accent_{name}": palette[swatch] for name, swatch in ACCENT_HUES.items()}
   variables = [f"  --{name.replace('_', '-')}: {value};"

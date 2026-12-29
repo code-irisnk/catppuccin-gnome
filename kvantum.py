@@ -44,6 +44,7 @@ KDE_TINT = re.compile(r'\s(?:class="ColorScheme-\w+"|fill="currentColor")')
 FIELD = re.compile(r"(lineedit|combo)-(normal|focused)")
 ITEM = re.compile(r"itemview-(focused|pressed|toggled)")
 RAISED = re.compile(r"(button|tbutton|menubaritem|tab)-(focused|pressed|toggled)")
+CHECKED = re.compile(r"t?button-toggled")
 GLYPH = re.compile(r"((flat-|c|t)?arrow|spin|tree|mdi|menuitem-right)-")
 SCROLL = re.compile(r"scrollbarslider-(normal|focused)")
 # Kvantum draws the box from the shadow pieces as well as the interior.
@@ -79,13 +80,19 @@ class Mapper:
     self.ramp = sorted((luminance(source), palette[role]) for source, role in anchors)
     self.reference_blue = luminance("#3584e4")
     base, crust, text = palette["base"], palette["crust"], palette["text"]
-    self.accent_foreground = max((base, crust, text), key=lambda color: contrast(color, self.accent))
-    # Same fallback as gtk4.py: no palette colour reads on the paler Latte accents.
+    # Same order as gtk4.py: base per the style guide, then whatever reads. No palette colour
+    # reads on the paler Latte accents.
+    self.accent_foreground = base if contrast(base, self.accent) >= 4.5 else max(
+      (crust, text), key=lambda color: contrast(color, self.accent))
     if contrast(self.accent_foreground, self.accent) < 4.5:
       self.accent_foreground = max(("#000000", "#ffffff"), key=lambda color: contrast(color, self.accent))
     # Qt's GTK platform theme forces black tooltip text whatever the theme says, so the box is
     # light on every flavour and dark flavours get inverted tooltips.
     self.tooltip_fill, self.tooltip_text = (text, crust) if dark else (crust, text)
+    # Qt draws the calendar's selected day, custom delegates and selected text in HighlightedText,
+    # so rows and the highlight role share one tint that the normal text colour reads on.
+    self.selection = self.legible(mix(base, self.accent, 0.3))
+    self.hover = mix(base, self.accent, 0.1)
     self.link = self.readable(self.accent, (base, palette["mantle"]))
     self.visited = self.readable(mix(self.accent, text, 0.5), (base, palette["mantle"]))
 
@@ -106,10 +113,8 @@ class Mapper:
     """Colour for an SVG shape inside the widget state named family."""
     color = color.lower()
     p = self.palette
-    # Selected rows are solid accent, like the GTK sidebar: Qt draws the calendar's selected day
-    # and custom delegates in HighlightedText, which only reads on the accent.
     if ITEM.match(family):
-      return p["surface0"] if "-focused" in family else self.accent
+      return self.hover if "-focused" in family else self.selection
     # Only the black box; the pieces also carry a faint highlight line.
     if TOOLTIP.match(family) and color == "#000006":
       return self.tooltip_fill
@@ -124,7 +129,7 @@ class Mapper:
       return p["text"]
     mapped = self(color)
     if RAISED.match(family) and mapped not in (color, self.accent):
-      return self.legible(mapped)
+      return self.selection if CHECKED.match(family) else self.legible(mapped)
     return mapped
 
   def grey(self, color: str) -> str:
@@ -229,25 +234,21 @@ def patch_kvconfig(text: str, mapper: Mapper) -> str:
     roles = {"light": p["base"], "mid.light": mix(p["base"], p["mantle"], 0.5),
              "button": p["mantle"], "mid": p["surface0"], "dark": p["surface1"]}
   roles.update({"alt.base": p["mantle"], "link": mapper.link, "link.visited": mapper.visited,
-                "tooltip.text": mapper.tooltip_text})
+                "tooltip.text": mapper.tooltip_text, "highlight": mapper.selection,
+                "inactive.highlight": mapper.selection, "highlight.text": p["text"]})
   for role, value in roles.items():
     text = re.sub(rf"^({re.escape(role)}\.color)=.*$", rf"\1={value}", text, flags=re.MULTILINE)
-  # Set after mapping so the readable foreground is not remapped as an ordinary colour.
-  # Pressed and selected rows are the only labels in the config that sit on the accent.
-  text = patch_section_text(text, "ItemView", "press|toggle", mapper.accent_foreground)
-  text = patch_section_text(text, "ToolTip", "normal|focus", mapper.tooltip_text)
-  return re.sub(r"^(highlight\.text\.color)=.*$", rf"\1={mapper.accent_foreground}", text,
-                flags=re.MULTILINE)
+  return patch_section_text(text, "ToolTip", "normal|focus", mapper.tooltip_text)
 
 
 def readable_section(section: str, mapper: Mapper) -> str:
   values = {key: to_hex((int(r), int(g), int(b))) for key, r, g, b in TRIPLET.findall(section)}
   fixed = {}
   for key, color in values.items():
-    if "Foreground" not in key:
+    if section.startswith("[Colors:Selection]") and key.startswith(("Background", "Foreground")):
+      fixed[key] = mapper.selection if key.startswith("Background") else mapper.palette["text"]
       continue
-    if section.startswith("[Colors:Selection]"):
-      fixed[key] = mapper.accent_foreground
+    if "Foreground" not in key:
       continue
     if key.endswith("Foreground"):
       backgrounds = [values[key.replace("Foreground", "Background")]]
