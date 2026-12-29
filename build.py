@@ -5,6 +5,7 @@ import shutil, os, sys
 from pathlib import Path
 from diff_match_patch import diff_match_patch
 
+FLAVOURS = ("latte", "frappe", "macchiato", "mocha")
 FLAVOUR = ""
 # GNOME Shell resolves -st-accent-color at runtime from the user's GNOME
 # accent setting, so it never gets a Catppuccin colour. We bake one in instead.
@@ -14,7 +15,8 @@ DEFAULT_ACCENT = "mauve"
 ACCENT = ""
 SELECTED_ACCENTS = ()
 
-BUILD_PATH = "./_build"
+REPO = Path(__file__).parent
+BUILD_PATH = str(REPO / "_build")
 THEMESRC_PATH = f"{BUILD_PATH}/themesrc"
 
 OUT_PATH = f"{Path.home()}/.themes/catppuccin-"
@@ -32,7 +34,7 @@ def check_args():
   if len(sys.argv) < 3:
     print("You need to specify a flavour")
     exit(0)
-  if sys.argv[2] not in ("latte", "frappe", "macchiato", "mocha"):
+  if sys.argv[2] not in FLAVOURS:
     print("Theme must be one of: latte, frappe, macchiato, mocha.")
     exit(0)
   accent = DEFAULT_ACCENT
@@ -93,7 +95,7 @@ def clean():
 def mk_theme_dir():
   print("Creating output build directory...")
   clean()
-  src_path = "./gnome-shell/data/theme/"
+  src_path = REPO / "gnome-shell" / "data" / "theme"
   shutil.copytree(src_path, THEMESRC_PATH)
   global OUT_PATH, OUT_GNOME_PATH
   os.makedirs(f"{OUT_PATH}", exist_ok=True)
@@ -104,7 +106,7 @@ def apply_patch(file: str):
   print(f"Patching {file}.scss...")
   dmp = diff_match_patch()
   colors_path = f"{THEMESRC_PATH}/gnome-shell-sass/_{file}.scss"
-  colors_patch = f"./{file}.scss.patch"
+  colors_patch = REPO / f"{file}.scss.patch"
   with open(colors_patch, "r") as p:
     p = p.read()
     patches = dmp.patch_fromText(p)
@@ -215,6 +217,41 @@ def replace_widgets():
   panel = "widgets/_panel"
   replace(panel, "if($variant == 'light', $orange_4, $orange_3)", "$ctp-privacy")
   replace(panel, "$fg:$_base_color_light, $style: filled", "$fg:$ctp-accent-fg, $style: filled", count=4)
+  # login screen sits on #lockDialogGroup (light on latte); lock screen sits on a dimmed wallpaper
+  replace(panel, """  // use transparent text styles for lock & login screen panels
+  &.unlock-screen,
+  &.login-screen {
+    .panel-button {
+      @include panel_button($fg:$transparent_panel_fg_color);
+
+      // clock
+      &.clock-display {
+        @include panel_button($fg:$transparent_panel_fg_color, $highlighted_child: true, $child_class: '.clock');
+      }
+    }
+  }""", """  // use transparent text styles for lock screen panel
+  &.unlock-screen {
+    .panel-button {
+      @include panel_button($fg:$transparent_panel_fg_color);
+
+      // clock
+      &.clock-display {
+        @include panel_button($fg:$transparent_panel_fg_color, $highlighted_child: true, $child_class: '.clock');
+      }
+    }
+  }
+
+  // login screen panel follows the GDM surface colour
+  &.login-screen {
+    .panel-button {
+      @include panel_button($fg:$system_panel_fg_color);
+
+      // clock
+      &.clock-display {
+        @include panel_button($fg:$system_panel_fg_color, $highlighted_child: true, $child_class: '.clock');
+      }
+    }
+  }""")
 
 
 def replace_keyboard():
@@ -235,27 +272,96 @@ def replace_keyboard():
 
 def replace_lock():
   common = "_common"
-  # these sit on the lock/login background, not on the overview
+  # lockscreen controls sit on a dimmed wallpaper, so they stay light-on-dark even on latte;
+  # login_dialog_item_button sits on #lockDialogGroup and follows the flavour surface
   text = Path(f"{THEMESRC_PATH}/gnome-shell-sass/{common}.scss").read_text()
-  for start, end in (("%lockscreen_button {", "@mixin login_dialog_item_button"),
-                     ("@mixin login_dialog_item_button", None)):
-    if text.count(start) != 1:
-      print(f"Failed to find {start!r} in {common}.scss; the gnome-shell submodule probably changed.")
-      exit(1)
-    old = text[text.index(start):text.index(end) if end else len(text)]
-    new = old.replace("$system_fg_color", "$ctp-lock-fg").replace("$system_base_color", "$ctp-lock-bg")
-    replace(common, old, new)
-    text = text.replace(old, new)
+  start, end = "%lockscreen_button {", "@mixin login_dialog_item_button"
+  if text.count(start) != 1 or text.count(end) != 1:
+    print(f"Failed to find lockscreen block in {common}.scss; the gnome-shell submodule probably changed.")
+    exit(1)
+  old = text[text.index(start):text.index(end)]
+  new = old.replace("$system_fg_color", "$ctp-lock-fg").replace("$system_base_color", "$ctp-lock-bg")
+  replace(common, old, new)
 
-  lock = "widgets/_login-lock"
-  replace(lock, "$_gdm_bg: $system_base_color;", "$_gdm_bg: $ctp-lock-bg;")
-  replace(lock, "$_gdm_fg: $system_fg_color;", "$_gdm_fg: $ctp-lock-fg;")
   if is_light():
-    # the login dialog shares the dark lock background on latte
-    replace(lock, "@extend %system_entry;", "@extend %lockscreen_entry;")
-    replace(lock, "@extend %system_button;", "@extend %lockscreen_button;")
-    replace(lock, "@include login_dialog_item_button($style:card);", "@include login_dialog_item_button();")
-    replace(lock, "background-color: $system_bg_color;", "background-color: transparentize($_gdm_fg, .9);")
+    # keep the lock screen readable over a dimmed wallpaper while GDM login stays light
+    lock_path = Path(f"{THEMESRC_PATH}/gnome-shell-sass/widgets/_login-lock.scss")
+    lock_path.write_text(lock_path.read_text() + """
+.unlock-dialog {
+  color: $ctp-lock-fg;
+
+  .caps-lock-warning-label,
+  .login-dialog-message-warning,
+  .login-dialog-auth-list-item-title,
+  .login-dialog-item-icon,
+  .login-button,
+  .web-login-prompt-button,
+  .user-widget .user-widget-label {
+    color: $ctp-lock-fg;
+  }
+
+  .login-dialog-message,
+  .login-dialog-message-hint {
+    color: transparentize($ctp-lock-fg, 0.15);
+  }
+
+  .login-dialog-auth-list-title {
+    background-color: transparentize($ctp-lock-fg, .85) !important;
+    color: $ctp-lock-fg !important;
+  }
+
+  .login-dialog-auth-list-item-subtitle {
+    color: transparentize($ctp-lock-fg, 0.2);
+  }
+
+  .login-dialog-item-icon:hover {
+    background-color: transparentize($ctp-lock-fg, .9);
+  }
+
+  .web-login-title-label,
+  .web-login-url-label,
+  .web-login-url-label-long,
+  .web-login-code-title-label,
+  .web-login-code-label,
+  .web-login-prompt {
+    color: $ctp-lock-fg !important;
+  }
+
+  .user-widget .user-icon {
+    background-color: transparentize($ctp-lock-fg, .87);
+    color: $ctp-lock-fg;
+  }
+}
+
+.unlock-dialog-clock {
+  color: $ctp-lock-fg;
+}
+
+.parental-controls-shield .parental-controls-shield-button {
+  color: $ctp-lock-fg;
+  background-color: transparentize($ctp-lock-fg, .9);
+}
+
+.unlock-dialog-notifications-container {
+  .message,
+  .unlock-dialog-notification-source {
+    background-color: transparentize($ctp-lock-fg, 0.9);
+    color: $ctp-lock-fg;
+
+    &.critical { background-color: transparentize($ctp-lock-fg, 0.8); }
+    &:active { background-color: transparentize($ctp-lock-fg, 0.9); }
+
+    .message-header {
+      color: $ctp-lock-fg;
+    }
+  }
+}
+
+.unlock-dialog-notification-count-text {
+  color: $ctp-lock-fg;
+  background-color: transparentize($ctp-lock-fg, .9);
+}
+""")
 
 
 def replace_accent():
@@ -340,10 +446,10 @@ def shade_functions():
   """
 
 
-def edit_palette():
+def patch_palette():
   print("Setting custom palette...")
   palette_path = f"{THEMESRC_PATH}/gnome-shell-sass/_palette.scss"
-  palette_src = f"./palette.scss"
+  palette_src = REPO / "palette.scss"
   shutil.copy(palette_src, palette_path)
   global FLAVOUR
   with open(palette_path, "a") as file:
@@ -395,6 +501,10 @@ def edit_palette():
   apply_patch("colors")
   apply_replacements()
   replace_accent()
+
+
+def edit_palette():
+  patch_palette()
   with open(f"{OUT_PATH}/index.theme", "w") as f:
     f.write(
       f"""
@@ -406,9 +516,24 @@ def edit_palette():
       """)
 
 
+def prepare_sources(flavour: str, accent: str, themesrc: Path) -> None:
+  global FLAVOUR, ACCENT, THEMESRC_PATH
+  FLAVOUR = flavour
+  ACCENT = accent
+  THEMESRC_PATH = str(themesrc)
+  if themesrc.exists():
+    shutil.rmtree(themesrc)
+  shutil.copytree(REPO / "gnome-shell" / "data" / "theme", themesrc)
+  patch_palette()
+
+
+def compile_stylesheet(themesrc: Path, variant: str) -> str:
+  return sass.compile(filename=str(themesrc / f"gnome-shell-{variant}.scss"))
+
+
 def compile():
   variant = "light" if is_light() else "dark"
-  css = sass.compile(filename=f"{THEMESRC_PATH}/gnome-shell-{variant}.scss")
+  css = compile_stylesheet(Path(THEMESRC_PATH), variant)
   with open(CSS_PATH, "w") as output_css:
     output_css.write(css)
 

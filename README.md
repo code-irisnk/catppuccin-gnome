@@ -68,7 +68,28 @@
    GNOME Shell takes its accent from the GNOME settings and CSS cannot override that, so each accent is its own theme.
    This will place the theme in `~/.themes/catppuccin-<flavour>-<accent>`
 4. Select and apply the shell theme.
-5. GTK4/libadwaita and GTK3 apps: generate the `gtk.css` overrides (takes the same `-t` and `-a`):
+5. GDM login screen: build `gnome-shell-theme.gresource` (takes the same `-t` and `-a`, needs `glib-compile-resources` from GLib):
+
+   ```shell
+   ./gdm.py -t mocha -a mauve -o ./out
+   ```
+
+   Back up the stock bundle once and copy the built one into place:
+
+   ```shell
+   sudo cp -n /usr/share/gnome-shell/gnome-shell-theme.gresource /usr/share/gnome-shell/gnome-shell-theme.gresource.bak
+   sudo cp ./out/mocha-mauve/gnome-shell-theme.gresource /usr/share/gnome-shell/gnome-shell-theme.gresource
+   ```
+
+   To restore the stock login screen:
+
+   ```shell
+   sudo cp /usr/share/gnome-shell/gnome-shell-theme.gresource.bak /usr/share/gnome-shell/gnome-shell-theme.gresource
+   ```
+
+   Upgrades to `gnome-shell` overwrite `/usr/share/gnome-shell/gnome-shell-theme.gresource`, so copy it again after an upgrade.
+
+6. GTK4/libadwaita and GTK3 apps: generate the `gtk.css` overrides (takes the same `-t` and `-a`):
 
    ```shell
    ./gtk4.py -t mocha -a mauve -o ./out
@@ -81,7 +102,7 @@
    gsettings set org.gnome.desktop.interface gtk-theme adw-gtk3-dark
    ```
 
-6. Qt apps: install [Kvantum](https://github.com/tsujan/Kvantum) (its Qt5 build too for Qt5 apps), then generate the theme:
+7. Qt apps: install [Kvantum](https://github.com/tsujan/Kvantum) (its Qt5 build too for Qt5 apps), then generate the theme:
 
    ```shell
    ./kvantum.py -t mocha -a mauve -o ./out
@@ -97,7 +118,7 @@
 
    The output folder also has a `.colors` file for KDE apps; copy it to `~/.local/share/color-schemes/` and pick it in the app's colour scheme menu.
 
-7. Qt titlebars on Wayland: build the decoration plugin (takes `-t` only). This needs CMake, Ninja, a C++ compiler and the Qt Base, SVG and Wayland development files. Use `--qt 6` if you have no Qt5:
+8. Qt titlebars on Wayland: build the decoration plugin (takes `-t` only). This needs CMake, Ninja, a C++ compiler and the Qt Base, SVG and Wayland development files. Use `--qt 6` if you have no Qt5:
 
    ```shell
    ./qtdecoration.py -t mocha --qt both -o ./out
@@ -108,7 +129,7 @@
 
    The plugin uses private Qt APIs, so run this again after every Qt minor upgrade.
 
-8. Turn both Qt themes on in `~/.config/environment.d/qt.conf`, then log out and back in:
+9. Turn both Qt themes on in `~/.config/environment.d/qt.conf`, then log out and back in:
 
    ```ini
    QT_STYLE_OVERRIDE=kvantum
