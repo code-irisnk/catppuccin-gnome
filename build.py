@@ -346,8 +346,6 @@ def edit_palette():
   palette_src = f"./palette.scss"
   shutil.copy(palette_src, palette_path)
   global FLAVOUR
-  # crust is too close to latte's light accents; base has higher contrast on all 14
-  ACCENT_FG = "base" if FLAVOUR == "latte" else "crust"
   with open(palette_path, "a") as file:
     file.write(f"""
       {scale_vars()}
@@ -356,7 +354,7 @@ def edit_palette():
       $flavour-base: ${FLAVOUR}-base;
       $flavour-text: ${FLAVOUR}-text;
       $ctp-accent: ${FLAVOUR}-{ACCENT};
-      $ctp-accent-fg: ${FLAVOUR}-{ACCENT_FG};
+      $ctp-accent-fg: ${FLAVOUR}-base;
       $blue_1: ${FLAVOUR}-sky;
       $blue_2: ${FLAVOUR}-sapphire;
       $blue_3: ${FLAVOUR}-sapphire;

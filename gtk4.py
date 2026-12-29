@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import math
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -87,11 +88,40 @@ def mix(first: str, second: str, amount: float) -> str:
 
 
 def foreground(palette: dict[str, str], background: str) -> str:
-  best = max((palette[name] for name in ("base", "crust", "text")),
+  # The Catppuccin style guide puts base on accents.
+  if contrast(palette["base"], background) >= 4.5:
+    return palette["base"]
+  best = max((palette[name] for name in ("crust", "text")),
              key=lambda color: contrast(color, background))
   if contrast(best, background) >= 4.5:
     return best
   return max(("#000000", "#ffffff"), key=lambda color: contrast(color, background))
+
+
+def paint_filter(color: str) -> str:
+  """CSS filter that repaints a single-colour image in color, whatever it was before."""
+  target = [value / 255 for value in rgb(color)]
+  weights = (0.213, 0.715, 0.072)  # the luma that hue-rotate() and saturate() preserve
+  sepia = (1.1755, 1.1015, 0.9685)  # sepia(0.5) of white; more would clip pale accents
+  luma, sepia_luma = (sum(w * v for w, v in zip(weights, c)) for c in (target, sepia))
+  grey = luma / sepia_luma
+  tint = [grey * value - luma for value in sepia]
+  wanted = [value - luma for value in target]
+  best = None
+  for degree in range(360):
+    cos, sin = math.cos(math.radians(degree)), math.sin(math.radians(degree))
+    # hue-rotate() on a colour without luma, from the matrix in the Filter Effects spec.
+    r, g, b = tint
+    turned = (cos * r + sin * (-0.213 * r - 0.715 * g + 0.928 * b),
+              cos * g + sin * (0.143 * r + 0.140 * g - 0.283 * b),
+              cos * b + sin * (-0.787 * r + 0.715 * g + 0.072 * b))
+    scale = max(0, sum(a * b for a, b in zip(turned, wanted)) / sum(a * a for a in turned))
+    error = sum((scale * a - b) ** 2 for a, b in zip(turned, wanted))
+    if best is None or error < best[0]:
+      best = (error, degree, scale)
+  _, degree, scale = best
+  return (f"brightness(0) invert({grey:.4f}) sepia(0.5) hue-rotate({degree}deg) "
+          f"saturate({scale:.4f})")
 
 
 def named_colors(palette: dict[str, str], dark: bool) -> dict[str, str]:
@@ -163,6 +193,26 @@ def gtk3_switch_rules(knob: str) -> str:
   return "".join(rules)
 
 
+def card_hover_rules(palette: dict[str, str]) -> str:
+  # Dark cards are mantle on a base page, so libadwaita's lighter hover lands on the page colour
+  # and the card seems to vanish. Go darker instead, as Latte already does.
+  rows = ("list.boxed-list > row", "list.content > row", "list.boxed-list-separate > row",
+          "row.expander row.header", "row.expander list.nested > row")
+  # Expanders highlight their header, focused entries stay plain, and action rows keep their fill.
+  skip = (":not(.expander):not(:selected):not(.focused)"
+          ":not(.suggested-action):not(.destructive-action)")
+  crust = palette["crust"]
+  rules = []
+  for states, color in (((":hover", ".has-open-popup"), mix(crust, palette["mantle"], 0.5)),
+                        ((":active",), crust)):
+    selectors = [f"{row}{skip}.activatable{state}" for state in states for row in rows]
+    selectors += [f"{card}{state}" for state in states if state.startswith(":")
+                  for card in (".card.activatable", "button.card:not(:checked)")]
+    rules.append(",\n".join(selectors)
+                 + f" {{\n  background-color: {color};\n  background-image: none;\n}}\n")
+  return "".join(rules)
+
+
 def gtk4_rules(palette: dict[str, str], colors: dict[str, str], dark: bool) -> str:
   text = palette["text"]
   knob = text if dark else palette["base"]
@@ -171,24 +221,38 @@ def gtk4_rules(palette: dict[str, str], colors: dict[str, str], dark: bool) -> s
   toast_colors = "".join(
     f"  --{role}-color: {standalone_color(colors[f'{role}_bg_color'], toast, dark)};\n"
     for role in ("accent", "destructive", "success", "warning", "error"))
-  # Selected sidebar rows use the accent with inverted text, like an active quick-settings
-  # toggle in the shell theme. Hover and unselected rows keep the libadwaita look.
-  # The file chooser forces a grey accent on its file lists, so hand it the real one back.
+  # Sidebar rows and file views keep normal text like libadwaita's, but their states carry a light accent tint:
+  # its neutral overlays read as plain grey next to the palette's blue-ish surfaces.
+  item = ":not(:selected).activatable"
+  tint = "".join(f"{selector} {{\n"
+                 f"  background-color: alpha({colors['accent_bg_color']}, {alpha});\n}}\n"
+                 for selector, alpha in (
+                   (f".navigation-sidebar > row{item}:hover", 0.08),
+                   (f".navigation-sidebar > row{item}.has-open-popup", 0.08),
+                   (f".navigation-sidebar > row{item}:active", 0.2),
+                   (".navigation-sidebar > row:selected", 0.15),
+                   (".navigation-sidebar > row:selected:hover", 0.2),
+                   (".navigation-sidebar > row:selected:active", 0.25),
+                   (f"gridview > child{item}:hover,\ncolumnview > listview > row{item}:hover", 0.08),
+                   (f"gridview > child{item}:active,\ncolumnview > listview > row{item}:active", 0.2)))
+  # Files and the file chooser force a grey accent on their file views, so hand the real one back.
   # The banner paints 30% of --banner-color, so this is a 10% accent tint.
+  # GNOME Settings paints its Multitasking and Mouse drawings in the stock GNOME accent from
+  # code, out of reach of the colour variables.
   # Scales with marks on one side are left alone: plain GTK4 and GTK3 draw those knobs as images.
   return f"""
-.navigation-sidebar > row:selected,
-.navigation-sidebar > row:selected:hover,
-.navigation-sidebar > row:selected:focus,
-.navigation-sidebar > row:selected:focus-visible {{
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
+{tint}
+row.illustrated picture,
+row.split-row picture {{
+  filter: {paint_filter(colors["accent_bg_color"])};
 }}
 
 filechooser columnview > listview,
 filechooser treeview.view > listview,
 filechooser gridview,
-filechooser placesview > stack > scrolledwindow list {{
+filechooser placesview > stack > scrolledwindow list,
+.nautilus-grid-view gridview,
+.nautilus-network-view listview {{
   --accent-bg-color: {colors["accent_bg_color"]};
   --accent-color: {colors["accent_color"]};
 }}
@@ -230,7 +294,8 @@ scale.marks-before.marks-after > trough > slider {{
   background-color: {knob};
 }}
 
-""" + tooltip_rules(palette, "tooltip.background") + avatar_rules(palette)
+""" + (card_hover_rules(palette) if dark else "") + tooltip_rules(
+    palette, "tooltip.background") + avatar_rules(palette)
 
 
 # adw-gtk3 (GTK3) follows the @define-color names, which the override sets. These rules
